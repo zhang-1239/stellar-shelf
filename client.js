@@ -1,5 +1,5 @@
 window.__ModuleLoader__.load({
-  id: '@local/stellar-shelf',
+  id: '@zhangxij/stellar-shelf',
   factory(require) {
     const React = require('react');
     const h = React.createElement;
