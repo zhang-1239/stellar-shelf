@@ -40,6 +40,7 @@ window.__ModuleLoader__.load({
       const [url, setUrl] = React.useState(null);
       const [loaded, setLoaded] = React.useState(false);
       const [offline, setOffline] = React.useState(false);
+      const [runId, setRunId] = React.useState(0);
       const mounted = React.useRef(false);
 
       React.useEffect(() => {
@@ -52,17 +53,19 @@ window.__ModuleLoader__.load({
           tries += 1;
           // 探不到也先把面板挂上，让用户看见东西，而不是一块"启航"
           if (tries === 2 && !mounted.current) { mounted.current = true; setUrl(FALLBACK); }
-          if (tries >= 8) { setOffline(true); return; }
+          if (tries >= 20) { setOffline(true); return; }
           setTimeout(tick, 900);
         };
         tick();
         return () => { alive = false; };
-      }, []);
+      }, [runId]);
 
       const retry = () => {
         setOffline(false);
         setLoaded(false);
-        findApp().then((found) => setUrl(found || FALLBACK));
+        mounted.current = false;
+        setUrl(null);
+        setRunId((n) => n + 1);
       };
 
       if (!url) {
