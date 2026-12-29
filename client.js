@@ -23,6 +23,60 @@ window.__ModuleLoader__.load({
       return hits.find(Boolean) || null;
     }
 
+    /** 读 DSH 宿主的主题色（--dsw-alias-*），用于阅读器「DSH」背景 */
+    function findTokenHost(name) {
+      try {
+        const hosts = [
+          document.getElementById('root'), document.getElementById('app'),
+          document.body, document.documentElement,
+        ].filter(Boolean);
+        for (const host of hosts) {
+          if (getComputedStyle(host).getPropertyValue(name).trim()) return host;
+        }
+      } catch { /* ignore */ }
+      return null;
+    }
+    function probeToken(name, apply, read) {
+      const host = findTokenHost(name);
+      if (!host) return '';
+      try {
+        const probe = document.createElement('div');
+        probe.style.cssText = 'position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;visibility:hidden;pointer-events:none;';
+        apply(probe.style, `var(${name})`);
+        host.appendChild(probe);
+        const value = read(getComputedStyle(probe));
+        probe.remove();
+        return value && !/rgba?\(0, 0, 0, 0\)/.test(value) ? value : '';
+      } catch { return ''; }
+    }
+    function readHostTheme() {
+      try {
+        const bg = probeToken('--dsw-alias-bg-base', (s, v) => { s.backgroundColor = v; }, (cs) => cs.backgroundColor);
+        const ink = probeToken('--dsw-alias-label-primary', (s, v) => { s.color = v; }, (cs) => cs.color);
+        const sub = probeToken('--dsw-alias-label-secondary', (s, v) => { s.color = v; }, (cs) => cs.color);
+        const line = probeToken('--dsw-alias-border-l1', (s, v) => { s.borderTop = `1px solid ${v}`; }, (cs) => cs.borderTopColor);
+        const card = probeToken('--dsw-alias-bg-layer-1', (s, v) => { s.backgroundColor = v; }, (cs) => cs.backgroundColor);
+        let bodyBg = '';
+        try { bodyBg = getComputedStyle(document.body).backgroundColor; } catch { /* ignore */ }
+        const finalBg = bg || (bodyBg && !/rgba?\(0, 0, 0, 0\)/.test(bodyBg) ? bodyBg : '#f4f4f5');
+        let finalInk = ink;
+        if (!finalInk) { try { finalInk = getComputedStyle(document.body).color; } catch { /* ignore */ } }
+        if (!finalInk || finalInk === 'rgb(0, 0, 0)') finalInk = '#1f1f1f';
+        const theme = { bg: finalBg, ink: finalInk };
+        if (sub) theme.sub = sub;
+        if (line) theme.line = line;
+        if (card) theme.card = card;
+        return theme;
+      } catch { return null; }
+    }
+    function withHostTheme(url) {
+      try {
+        const theme = readHostTheme();
+        if (!theme) return url;
+        return url + (url.includes('?') ? '&' : '?') + 'dsh=' + encodeURIComponent(JSON.stringify(theme));
+      } catch { return url; }
+    }
+
     function ShelfIcon({ size = 20, active = false }) {
       const s = Math.max(14, Math.min(28, size));
       return h('svg', {
@@ -49,16 +103,43 @@ window.__ModuleLoader__.load({
         const tick = async () => {
           const found = await findApp();
           if (!alive) return;
-          if (found) { setUrl(found); setOffline(false); return; }
+          if (found) { setUrl(withHostTheme(found)); setOffline(false); return; }
           tries += 1;
           // 探不到也先把面板挂上，让用户看见东西，而不是一块"启航"
-          if (tries === 2 && !mounted.current) { mounted.current = true; setUrl(FALLBACK); }
+          if (tries === 2 && !mounted.current) { mounted.current = true; setUrl(withHostTheme(FALLBACK)); }
           if (tries >= 20) { setOffline(true); return; }
           setTimeout(tick, 900);
         };
         tick();
         return () => { alive = false; };
       }, [runId]);
+
+      const iframeRef = React.useRef(null);
+      const postHostTheme = () => {
+        try {
+          const theme = readHostTheme();
+          const win = iframeRef.current && iframeRef.current.contentWindow;
+          if (theme && win) win.postMessage({ type: 'stellar-shelf:dsh-theme', theme }, '*');
+        } catch { /* ignore */ }
+      };
+      React.useEffect(() => {
+        const send = () => postHostTheme();
+        const obs = new MutationObserver(send);
+        try {
+          obs.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'style', 'data-theme'] });
+        } catch { /* ignore */ }
+        try {
+          obs.observe(document.body, { attributes: true, attributeFilter: ['class', 'style', 'data-theme'] });
+        } catch { /* ignore */ }
+        const mq = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+        try { if (mq && mq.addEventListener) mq.addEventListener('change', send); } catch { /* ignore */ }
+        const timer = setInterval(send, 1500);
+        return () => {
+          clearInterval(timer);
+          obs.disconnect();
+          try { if (mq && mq.removeEventListener) mq.removeEventListener('change', send); } catch { /* ignore */ }
+        };
+      }, []);
 
       const retry = () => {
         setOffline(false);
@@ -85,8 +166,9 @@ window.__ModuleLoader__.load({
         },
       },
         h('iframe', {
+          ref: iframeRef,
           src: url, title: '星槎书斋', allow: 'clipboard-write; fullscreen',
-          onLoad: () => setLoaded(true),
+          onLoad: () => { setLoaded(true); postHostTheme(); },
           style: {
             position: 'absolute', inset: 0, width: '100%', height: '100%', border: 0, display: 'block',
             background: '#05060b', opacity: loaded ? 1 : 0, transition: 'opacity .35s ease',
